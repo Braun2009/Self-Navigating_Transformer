@@ -1,0 +1,32 @@
+# Checkpoints (large binary files)
+checkpoints/
+checkpoints_triathlon/
+baseline/checkpoints/
+
+# Logs
+logs/
+logs_triathlon/
+baseline/logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+
+# Virtual environment
+venv/
+venv_final/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# JAX compilation cache
+jax-cache/

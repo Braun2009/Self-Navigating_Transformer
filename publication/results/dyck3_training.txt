@@ -1,0 +1,34 @@
+======================================================================
+  DYCK-3 LANGUAGE — SNT v3 Dedicated Training
+  Vocab: ( ) [ ] { }  (7 tokens)
+  Must predict closing bracket type from stack state
+  pos_dim=128 d_model=24 L=3
+  RBF: -8.0*(1-exp(-d^2/1.0^2))  tau=1.0
+  LOSS: pure CE. No budget. No energy tax. High-dim sphere ≈ flat.
+  Samples: 20000/1000
+======================================================================
+
+[1] Generating Dyck-3 data...
+  train: 20000 samples, 625 batches, max_depth=10
+  val: 1000 samples, max_depth=10
+  test: D=[1,2,3,4,5,10,15,20,30,50,80,96,99,100,101], 200 samples each
+
+[2] Building SNT v3...
+  179,159 params
+
+[3] Pre-compiling JIT (one-time)...
+  JIT complete.
+
+[4] Training: 35 epochs, 625 steps/epoch  [PURE CE, HIGH-DIM]
+ Ep  phase     Loss    PPL   Acc%      L2  totVar   Act  Time
+--------------------------------------------------------------------------------
+  1   GROW   1.2107    3.4   47.9  0.0078  0.4679    0/128  113s *
+  2   GROW   1.1795    3.3   50.3  0.0078  0.6893    2/128  129s *
+  3   GROW   1.1669    3.2   50.8  0.0078  0.7351    4/128  129s *
+  4   GROW   1.1664    3.2   51.0  0.0078  0.7543    4/128  133s *
+  5   GROW   1.1692    3.2   50.5  0.0078  0.7864    4/128  147s
+  6   GROW   1.1455    3.1   52.5  0.0078  0.8098    5/128  175s *
+  7  PRUNE   1.1484    3.2   52.3  0.0078  0.8212    5/128  180s
+  8  PRUNE   1.1584    3.2   51.3  0.0078  0.7833    5/128  176s
+  9  PRUNE   1.1369    3.1   53.0  0.0078  0.7413    5/128  200s *
+ 10  PRUNE   1.1753    3.2   50.1  0.0078  0.6499    5/128  203s
