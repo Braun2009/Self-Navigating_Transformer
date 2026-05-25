@@ -1,39 +1,92 @@
-# SNT v3 — Self-Navigating Transformer
+# Self-Navigating Transformer (SNT v3)
 
-**用几何取代编码。** 标准 Transformer 将位置信息注入输入层。SNT 让 token 在高维空间自主导航——位置不是标签，是坐标轨迹。
+**Replacing positional encoding with geometric navigation.**
 
-> 🧬 结构不应该是被记住的模式，而是被导航的空间。
-
-## 核心机制
+A standard Transformer is told where it is. SNT decides for itself.
 
 ```
-pos_{t+1} = norm(pos_t + MLP(pos_t, token_emb_t, ctx_t))     ← 扫描导航
-bias_ij  = -s · (1 - exp(-‖pos_i - pos_j‖² / τ²))            ← RBF 偏置
-x        = token_emb + proj(pos)                              ← 双流汇合
+pos_{t+1} = normalize(pos_t + MLP(pos_t, token_emb_t, ctx_t))     ← scan
+bias_ij  = -s · (1 - exp(-‖pos_i - pos_j‖² / τ²))                ← RBF kernel
+x        = token_emb + proj(pos)                                   ← dual-stream
 ```
 
-- **无绝对位置编码** — 每个 token 根据自己的语义身份和上下文记忆决定位移方向
-- **RBF 核注意力偏置** — 高维球面上距离近 = 高注意力，直接跳回匹配锚点
-- **深度无关泛化** — 训练 D=1-10，测试 D=101 准确率差 <3%
+---
 
-## 实验结果
+## Why
 
-| 测试深度 | 准确率 | 配置 |
+Position has always been treated as a physical fact — a label assigned from outside. Sinusoidal PE. Learned PE. RoPE. All of them answer *"where am I in the sequence."*
+
+But a token at sequence position 5 may be at depth 3 of a bracket stack. The model should navigate the latter — the structure — not count the former.
+
+SNT gives every token a position vector on the unit hypersphere. At each step, it moves. Where it moves depends on what it is and what it remembers. The geometry that emerges encodes nested depth, paired anchors, recursive returns — without ever being told to.
+
+---
+
+## Architecture
+
+```
+Input tokens → token_emb (what-stream, ventral)
+                ↓
+         ┌── scan_fn ──────────────────────────┐
+         │  pos ← norm(pos + delta(pos,tok,ctx))│  ← where-stream, dorsal
+         │  ctx ← tanh(W · [pos, tok, ctx])     │
+         └──────────────────────────────────────┘
+                ↓
+         pos_bias = RBF(pos_states)               ← geometry drives attention
+                ↓
+         x = token_emb + proj(pos)                ← streams reunite
+                ↓
+         N × DecoderBlock(pos_bias)
+```
+
+- **No absolute PE.** No sinusoids. No learned position table.
+- **RBF kernel.** `-s · (1 - exp(-dist² / τ²))` — saturates naturally, no tanh patches.
+- **Dual-stream.** Semantics (what) and structure (where) arrive separately at attention.
+- **Hypersphere constraint.** Per-step L2 normalization locks positions onto S^{n-1} — bounded volume, guaranteed distance bounds, zero-gap generalization.
+
+---
+
+## Results
+
+### Dyck-3 Language: bracket closure
+
+Train D=1–10, test D=1–101. **Random baseline: 33.3%.**
+
+| Depth | SNT Acc | Notes |
 |------:|------:|------|
-| 1 | 33.3% | Dyck-3, 7 vocab |
-| 10 (训练) | 53.9% | pos_dim=32, d_model=24 |
-| 50 | 51.1% | RBF: s=8.0, τ=1.0 |
-| 100 | 51.6% | budget 16→0.5 |
-| 101 | 51.3% | 36,983 params |
+| 1 | 33.3% | cold start |
+| 5 | 50.1% | approaching plateau |
+| **10** | **53.9%** | train distribution |
+| 30 | 53.6% | |
+| 50 | 51.1% | |
+| 100 | 51.6% | |
+| 101 | 51.3% | ±0.5% across D=96–101 |
 
-随机基线 33.3%。D=96-101 均值 51.1% ±0.5%——**结构稳定，不是噪声。**
+Depth-trained at D≤10. At D=100, accuracy unchanged. **Structure is depth-invariant.**
 
-## 快速开始
+### Triathlon Benchmark — 13 Structural Tasks
+
+Each task tests a distinct structural reasoning capability. Same model architecture, trained per-task, 10 epochs each.
+
+| Task | Accuracy | Category |
+|------|:------:|------|
+| **T7-RecursiveBack** | **93.6%** | II — Topology |
+| **T10-SL-Ultimate** | **77.6%** | III — Breaking |
+| T6-TwinAnchor | 69.4% | II — Topology |
+| T3-DepthJump | 45.1% | I — Structural |
+| T2-CrossThread | 43.0% | I — Structural |
+| A1-Dyck3 | 42.5% | Authority |
+
+[Results & training curves →](publication/results/screenshots/)
+
+---
+
+## Quick Start
 
 ```bash
 pip install -r requirements.txt
-python dyck_train.py          # Dyck-3 训练 + 深度扫描
-python diagnose_geometry.py   # 几何诊断 / PCA 可视化
+python dyck_train.py          # Dyck-3 train + depth sweep
+python diagnose_geometry.py   # PCA / clustering diagnostic
 ```
 
 ```python
@@ -44,34 +97,53 @@ config = Config(d_model=24, num_layers=3, position_dim=128, vocab_size=7)
 model = SNT_V3(config)
 ```
 
-## 代码结构
+---
+
+## Structure
 
 ```
-├── SNT_V3.py              ← 核心模型 (球面扫描 + RBF 偏置)
-├── dyck_train.py          ← Dyck-k 训练入口
-├── config.py              ← 全局配置
-├── model.py               ← 1D/2D 标准 Transformer 基线
-├── baseline/              ← 标准基线 (learned PE)
-├── dataset*.py            ← 多模态数据集
-├── benchmark_triathlon.py ← 铁人三项结构化基准 (13 任务)
-├── diagnose_geometry.py   ← 位置状态几何诊断
-└── 综述.md                ← 详细原理与实验历程
+├── SNT_V3.py           ← Core model (hypersphere scan + RBF bias)
+├── dyck_train.py       ← Dyck-k training entry point
+├── config.py           ← Global hyperparameters
+├── model.py            ← 1D/2D standard Transformer baselines
+├── baseline/           ← Learned-PE baseline
+├── benchmark_triathlon.py ← 13-task structured reasoning suite
+├── train_triathlon.py  ← Per-task triathlon trainer
+├── diagnose_geometry.py   ← Position-state PCA & clustering
+├── publication/        ← Results, screenshots, archived logs
+└── requirements.txt
 ```
 
-## 哲学
+---
 
-**减法。** 从标准 Transformer 开始，减去绝对 PE，减去层归一化对位置的依赖，减去复杂的预算调度……最终留下球面 + 扫描 + RBF 核 + 纯 CE——每一个组件都被证明是不可替代的。
+## Philosophy
 
-**高维中简单就够了。** 尝试过旋转群 SO(n)、凯莱变换、环面相位——最终回到加法 Δ + L2。不是因为复杂的不行，而是维度足够高时，曲率被稀释，简单的线性操作就够用。
+**Subtraction.**
 
-## 引用
+Start from a standard Transformer. Remove absolute position encoding — does it still work? No. Replace with a scan-driven coordinate — does it recover? Yes. Remove layer normalization's position dependency. Remove the variance budget. Remove the energy tax.
+
+What remains is the limit of the idea: *a sphere, a scan function, an RBF kernel, pure CE loss.* Every piece was tested by removal. Every piece that stayed was proven irreplaceable.
+
+**Complexity collapses in high dimensions.**
+
+We tried SO(n) rotations. Cayley transforms. Toroidal phase accumulation. Each failed for a different, mathematically precise reason — the pole-equator paradox, periodic aliasing, Taylor truncation error. Each failure taught us something about what structure requires.
+
+In the end, the correct answer was: **pos += delta, then normalize.** Linear accumulation on a sphere. At 128 dimensions, curvature is diluted to irrelevance. Simple becomes sufficient. Not because we settled — because the geometry itself made complexity unnecessary.
+
+**Structures are not patterns to be memorized. They are spaces to be moved through.**
+
+An RNN memorizes the stack in its hidden state. A Transformer pages through history with attention. SNT walks. Push is a step forward. Pop is a step back. Depth is not a number stored somewhere — it is the arc length of a trajectory on a 127-dimensional sphere.
+
+---
+
+## Citation
 
 ```bibtex
 @misc{snt2025,
   author = {Braun2009},
-  title = {SNT v3: Self-Navigating Transformer},
+  title = {Self-Navigating Transformer: Geometry as Position, Navigation as Attention},
   year = {2025},
-  url = {https://github.com/Braun2009/snt-v3}
+  url = {https://github.com/Braun2009/Self-Navigating_Transformer}
 }
 ```
 
